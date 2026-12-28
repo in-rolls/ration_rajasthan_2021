@@ -1,19 +1,33 @@
 # -*- coding: utf-8 -*-
 
-import time
+import gzip
 import os
 import re
-import gzip
 from base64 import b64decode
-import pandas as pd
+from io import BytesIO
 
+import pandas as pd
 import scrapy
 from scrapy.http import FormRequest
 
-from ..items import (DistrictItem, BlockItem, PanchayatItem, VillageItem, FPSItem, RationCardItem,
-                     RationCardDataItem, RationCardFamilyItem, RationCardTransactionItem,
-                     NagarpalikaItem, WardItem, UrbanFPSItem, UrbanRationCardItem,
-                     UrbanRationCardDataItem, UrbanRationCardFamilyItem, UrbanRationCardTransactionItem)
+from ..items import (
+    BlockItem,
+    DistrictItem,
+    FPSItem,
+    NagarpalikaItem,
+    PanchayatItem,
+    RationCardDataItem,
+    RationCardFamilyItem,
+    RationCardItem,
+    RationCardTransactionItem,
+    UrbanFPSItem,
+    UrbanRationCardDataItem,
+    UrbanRationCardFamilyItem,
+    UrbanRationCardItem,
+    UrbanRationCardTransactionItem,
+    VillageItem,
+    WardItem,
+)
 
 
 class RationNewsSpider(scrapy.Spider):
@@ -49,13 +63,24 @@ class RationNewsSpider(scrapy.Spider):
         if districts:
             s_no_list = ['{:s}.'.format(a.strip()) for a in districts.split(',')]
         print('Arguments: filter={!s}, districts={!s}, detail={!s}'.format(filter, districts, detail))
+        seen = set()
+
+        def district_row(link):
+            row = DistrictItem()
+            suffix = link.attrib["id"].rsplit("_", 1)[1]
+            code = link.xpath(
+                f"../..//input[@id='grdDistrict_hdnDistrictCode_{suffix}']/@value"
+            )[0]
+            row["District_Code"] = code.get().strip()
+            cells = link.xpath("../../td")
+            for field, cell in zip(DistrictItem.fields_to_export, cells):
+                row[field] = "".join(cell.xpath(".//text()").getall()).strip()
+            return row
+
         if filter in ['all', 'rural']:
             for i, href in enumerate(response.xpath("//a[re:test(@id, 'grdDistrict_lnkRural_\d+$')]")):
-                item = DistrictItem()
-                item['District_Code'] = href.xpath("../..//input[@id='grdDistrict_hdnDistrictCode_%d']/@value" % i).extract()[0].strip()
-                for j, col in enumerate(href.xpath('../../td')):
-                    val = ''.join(col.xpath('.//text()').extract())
-                    item[DistrictItem.fields_to_export[j]] = val.strip()
+                item = district_row(href)
+                seen.add(item["District_Code"])
                 yield item
                 if districts:
                     if item['S_No'] not in s_no_list:
@@ -75,12 +100,8 @@ class RationNewsSpider(scrapy.Spider):
 
         if filter in ['all', 'urban']:
             for i, href in enumerate(response.xpath("//a[re:test(@id, 'grdDistrict_lnkUrban_\d+$')]")):
-                if filter == 'urban':
-                    item = DistrictItem()
-                    item['District_Code'] = href.xpath("../..//input[@id='grdDistrict_hdnDistrictCode_%d']/@value" % i).extract()[0].strip()
-                    for j, col in enumerate(href.xpath('../../td')):
-                        val = ''.join(col.xpath('.//text()').extract())
-                        item[DistrictItem.fields_to_export[j]] = val.strip()
+                item = district_row(href)
+                if item["District_Code"] not in seen:
                     yield item
                 if districts:
                     if item['S_No'] not in s_no_list:
@@ -148,19 +169,24 @@ class RationNewsSpider(scrapy.Spider):
         item['Gas_Type'] = gas_agency
         item['Gas_Agency'] = gas_agency_name
         item['Consumer_Number'] = gas_consumer
-        img = response.xpath("//img[@id='Image_M']")[0]
-        try:
-            filename = './html/%s/%s.jpg' % (dst, card_no)
-            with open(filename, 'wb') as f:
-                f.write(b64decode(img.attrib['src'].split(',')[1]))
-        except Exception as e:
-            self.log(e)
-        item['Photo_Path'] = filename
+        filename = f"./html/{dst}/{card_no}.jpg"
+        src = response.xpath("//img[@id='Image_M']/@src").get()
+        item["Photo_Path"] = ""
+        if src:
+            try:
+                image = b64decode(src.split(",", 1)[1])
+                with open(filename, "xb") as photo:
+                    photo.write(image)
+                item["Photo_Path"] = filename
+            except FileExistsError:
+                item["Photo_Path"] = filename
+            except (OSError, ValueError, IndexError) as error:
+                self.log(str(error))
         #print('>>>>>>>>>>>>>>>>>>>>>>>>>>>>>', item)
         yield item
 
         try:
-            dfs = pd.read_html(response.body, attrs={'id': 'grdFamilyDetail'})
+            dfs = pd.read_html(BytesIO(response.body), attrs={"id": "grdFamilyDetail"})
             df = dfs[0]
             df.columns = ['S_No', 'Consumer_Name', 'Age', 'Father_Name', 'Relationship']
             df = df.astype({'S_No': int})
@@ -177,7 +203,9 @@ class RationNewsSpider(scrapy.Spider):
             print(e)
 
         try:
-            dfs = pd.read_html(response.body, attrs={'id': 'GV_PosTransaction'})
+            dfs = pd.read_html(
+                BytesIO(response.body), attrs={"id": "GV_PosTransaction"}
+            )
             df = dfs[0]
             df.columns = ['Bill_Number', 'Bill_Date', 'Shop_Name', 'Type_of_Food', 'Quantity_of_Food']
             df.insert(0, 'Ration_Card_Number', card_no)
@@ -228,13 +256,9 @@ class RationNewsSpider(scrapy.Spider):
             key = '-'.join([item['District_Code'], item['Block_Code'], item['Panchayat_Code'], item['Village_Code'], item['FPS_Code'], item['Ration_Card_Number']])
             url = href.attrib['href']
             #print(i, url)
-            filename = './html/rural/%s.jpg' % card_no
             detail = getattr(self, 'detail', 'no')
-            if (detail == 'no') or os.path.exists(filename):
-                #print('Skip...%s' % card_no)
-                yield item
-            else:
-                yield item
+            yield item
+            if detail != "no":
                 #print(url)
                 m = re.match(".*?\((.*?)\,(.*?)\)", url)
                 if m:
@@ -437,13 +461,9 @@ class RationNewsSpider(scrapy.Spider):
             key = '-'.join([item['District_Code'], item['Nagarpalika_Code'], item['Ward_Code'], item['FPS_Code'], item['Ration_Card_Number']])
             url = href.attrib['href']
             #filename = './html/urban/%s.html.gz' % card_no
-            filename = './html/urban/%s.jpg' % card_no
             detail = getattr(self, 'detail', 'no')
-            if (detail == 'no') or os.path.exists(filename):
-                #print('Skip...%s' % card_no)
-                yield item
-            else:
-                yield item
+            yield item
+            if detail != "no":
                 #print(url)
                 m = re.match(".*?\((.*?)\,(.*?)\)", url)
                 if m:

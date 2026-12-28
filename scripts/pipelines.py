@@ -6,13 +6,29 @@
 # See: https://docs.scrapy.org/en/latest/topics/item-pipeline.html
 
 import gzip
+from pathlib import Path
+
 from scrapy.exporters import CsvItemExporter
-from scrapy import signals
-from pydispatch import dispatcher
-from .items import (DistrictItem, BlockItem, PanchayatItem, VillageItem, FPSItem, RationCardItem,
-                    RationCardDataItem, RationCardFamilyItem, RationCardTransactionItem,
-                    NagarpalikaItem, WardItem, UrbanFPSItem, UrbanRationCardItem,
-                    UrbanRationCardDataItem, UrbanRationCardFamilyItem, UrbanRationCardTransactionItem)
+
+from .items import (
+    BlockItem,
+    DistrictItem,
+    FPSItem,
+    NagarpalikaItem,
+    PanchayatItem,
+    RationCardDataItem,
+    RationCardFamilyItem,
+    RationCardItem,
+    RationCardTransactionItem,
+    UrbanFPSItem,
+    UrbanRationCardDataItem,
+    UrbanRationCardFamilyItem,
+    UrbanRationCardItem,
+    UrbanRationCardTransactionItem,
+    VillageItem,
+    WardItem,
+)
+
 
 def item_type(item):
     return type(item).__name__.replace('Item','').lower()  # TeamItem => team
@@ -23,12 +39,19 @@ class RationPipeline(object):
                  'nagarpalika', 'ward', 'urbanfps', 'urbanrationcard',
                  'urbanrationcarddata', 'urbanrationcardfamily', 'urbanrationcardtransaction']
 
-    def __init__(self):
-        dispatcher.connect(self.spider_opened, signal=signals.spider_opened)
-        dispatcher.connect(self.spider_closed, signal=signals.spider_closed)
-
-    def spider_opened(self, spider):
-        self.files = dict([ (name, gzip.open(name+'.csv.gz','w+b')) for name in self.SaveTypes ])
+    def open_spider(self, spider):
+        paths = {name: Path(f"{name}.csv.gz") for name in self.SaveTypes}
+        for path in paths.values():
+            if path.exists():
+                raise FileExistsError(f"{path} exists. Use a fresh output directory.")
+        self.files = {}
+        try:
+            for name, path in paths.items():
+                self.files[name] = gzip.open(path, "xb")
+        except OSError:
+            for stream in self.files.values():
+                stream.close()
+            raise
         self.exporters = dict([ (name,CsvItemExporter(self.files[name])) for name in self.SaveTypes])
         self.exporters['district'].fields_to_export = DistrictItem.fields_to_export
         self.exporters['block'].fields_to_export = BlockItem.fields_to_export
@@ -48,7 +71,7 @@ class RationPipeline(object):
         self.exporters['urbanrationcardtransaction'].fields_to_export = UrbanRationCardTransactionItem.fields_to_export
         [e.start_exporting() for e in self.exporters.values()]
 
-    def spider_closed(self, spider):
+    def close_spider(self, spider):
         [e.finish_exporting() for e in self.exporters.values()]
         [f.close() for f in self.files.values()]
 

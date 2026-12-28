@@ -6,6 +6,10 @@ We scraped https://food.raj.nic.in/DistrictWiseCategoryDetails.aspx to get trans
 
 * [Scripts](scripts/)
 
+The district file lists linked districts for the requested sectors. The `districts` argument selects which displayed serial numbers to follow in the requested sectors. Card details and transactions require `detail=yes`. Each batch requires a fresh output directory. A saved photo does not indicate that a transaction was exported. Keep prior batches separate and check coverage before combining them.
+
+Run the offline tests with `python -m unittest discover -s tests` (Scrapy, pandas and lxml).
+
 ### Data
 
 The quantitative data are available to researchers with an approved IRB request at the Harvard Dataverse at: https://dataverse.harvard.edu/dataset.xhtml?persistentId=doi:10.7910/DVN/FIFZEX
@@ -16,7 +20,7 @@ The Urban data is structured as follows:
 State -> District -> Nagarpalika -> Ward -> FPS -> Ration Card -> Ration Card Data -> Ration Card Transactions
 
 The Rural data is structured as follows:
-State -> District -> Panchayat -> Village -> FPS -> Ration Card -> Ration Card Data -> Ration Card Transactions
+State -> District -> Block -> Panchayat -> Village -> FPS -> Ration Card -> Ration Card Data -> Ration Card Transactions
 
 If you wanted to see a sample image of a webpage for each step of the sequence, look at [img/](img/)
 
